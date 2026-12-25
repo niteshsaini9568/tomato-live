@@ -1,0 +1,29 @@
+{
+  "name": "tomato-live",
+  "version": "1.0.0",
+  "description": "Order dispatch and live tracking backend",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch --env-file=.env src/server.js",
+    "test": "node --test --test-concurrency=1 --test-force-exit",
+    "simulate": "node scripts/simulate.js",
+    "test:unit": "node --test --test-force-exit test/unit.test.js",
+    "chaos": "node scripts/chaos.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/swagger": "^9.10.0",
+    "@fastify/swagger-ui": "^6.1.5",
+    "bullmq": "^6.9.1",
+    "fastify": "^5.12.10",
+    "ioredis": "^6.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
+  }
+}
