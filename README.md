@@ -92,6 +92,8 @@ Set `BASE_URL` (default `http://localhost:3100`) and, for the cross-instance tes
 
 `render.yaml` is a Blueprint: web service (Docker) + Postgres + Key Value (Redis, `noeviction`). In Render: **New → Blueprint →** pick the repo, then fill in `GROQ_API_KEY` (free at console.groq.com) or `ANTHROPIC_API_KEY`. Already set for the evaluator: `EVAL_ENABLED=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`.
 
+The live deployment uses the blueprint's web service and Key Value, with Postgres on **Neon** (free, no expiry) instead of Render's free Postgres, which is deleted after 30 days. To do the same, set `DATABASE_URL` to the Neon connection string and `PGSSL=true`.
+
 | Env | Default | |
 |---|---|---|
 | `DATABASE_URL`, `REDIS_URL` | local compose | `PGSSL=true` if your Postgres needs TLS |
