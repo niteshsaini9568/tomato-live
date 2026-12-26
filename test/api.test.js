@@ -206,7 +206,8 @@ test('timeout: accepting after the offer window is rejected and the order moves 
       if (f) return (first = { rider: r, offer: f });
     }
   });
-  const wait = new Date(first.offer.expires_at).getTime() - Date.now() + 500;
+  // 5s margin: expiry is judged by the server's DB clock, and this machine's clock may be seconds off
+  const wait = new Date(first.offer.expires_at).getTime() - Date.now() + 5000;
   await new Promise((res) => setTimeout(res, wait));
   const late = await api('POST', `/api/riders/${first.rider.id}/offers/${first.offer.offer_id}/accept`, { token: first.rider.token });
   assert.equal(late.status, 409);

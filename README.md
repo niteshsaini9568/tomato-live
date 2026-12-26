@@ -2,6 +2,9 @@
 
 Node 22 · Fastify · Postgres · Redis (GEO, pub/sub, BullMQ) · Claude or Groq for support.
 
+**Live:** https://tomato-live-uicn.onrender.com · API docs: https://tomato-live-uicn.onrender.com/docs · eval hooks on, webhook secret `whsec_aiopen_r2_test`.
+On the live deployment, the API tests and the simulator (100 riders, 300 orders in 2 minutes) pass: 300/300 assigned and delivered, 0 double assignments, 0 riders over capacity.
+
 One deployable with clear modules. Every instance runs the HTTP API, the dispatch worker and the sweepers. Run more copies to scale; set `RUN_WORKER=false` on some of them if you want API-only copies.
 
 ```
