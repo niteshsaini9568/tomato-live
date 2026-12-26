@@ -67,7 +67,7 @@ Set `BASE_URL` (default `http://localhost:3100`) and, for the cross-instance tes
 | `SURGE_RADIUS_KM` | `8` | Dispatch radius during surge |
 | `BATCH_DROP_KM` | `2` | Max distance between drop-offs for two orders to share a route |
 | `ANTHROPIC_API_KEY`, `SUPPORT_MODEL` | none, `claude-opus-5-5` | Claude for support; used first when set |
-| `GROQ_API_KEY`, `GROQ_MODEL` | none, `llama-3.3-70b-versatile` | Groq for support when there is no Anthropic key. With neither key, support answers with rules from the same tool output |
+| `GROQ_API_KEY`, `GROQ_MODEL` | none, `openai/gpt-oss-120b` | Groq for support when there is no Anthropic key. With neither key, support answers with rules from the same tool output |
 
 ## API
 

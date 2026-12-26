@@ -25,6 +25,6 @@ export const config = {
   riderSpeedKmh: Number(env.RIDER_SPEED_KMH || 20),
   rateLimitPerMin: Number(env.RATE_LIMIT_PER_MIN || 1200),
   supportModel: env.SUPPORT_MODEL || 'claude-opus-5-5',
-  groqModel: env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+  groqModel: env.GROQ_MODEL || 'openai/gpt-oss-120b',
   groqBaseUrl: env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1',
 };
