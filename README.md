@@ -1,6 +1,6 @@
 # Tomato Live: order dispatch and live tracking backend
 
-Node 22 · Fastify · Postgres · Redis (GEO, pub/sub, BullMQ) · Claude for support.
+Node 22 · Fastify · Postgres · Redis (GEO, pub/sub, BullMQ) · Claude or Groq for support.
 
 One deployable with clear modules. Every instance runs the HTTP API, the dispatch worker and the sweepers. Run more copies to scale; set `RUN_WORKER=false` on some of them if you want API-only copies.
 
@@ -49,7 +49,7 @@ Set `BASE_URL` (default `http://localhost:3100`) and, for the cross-instance tes
 
 ## Deploy (Render)
 
-`render.yaml` is a Blueprint: web service (Docker) + Postgres + Key Value (Redis, `noeviction`). In Render: **New → Blueprint →** pick the repo, then fill in `ANTHROPIC_API_KEY`. Already set for the evaluator: `EVAL_ENABLED=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`.
+`render.yaml` is a Blueprint: web service (Docker) + Postgres + Key Value (Redis, `noeviction`). In Render: **New → Blueprint →** pick the repo, then fill in `GROQ_API_KEY` (free at console.groq.com) or `ANTHROPIC_API_KEY`. Already set for the evaluator: `EVAL_ENABLED=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`.
 
 | Env | Default | |
 |---|---|---|
@@ -63,7 +63,8 @@ Set `BASE_URL` (default `http://localhost:3100`) and, for the cross-instance tes
 | `SURGE_RATIO` | `1.5` | Demand per free rider that counts as surge |
 | `SURGE_RADIUS_KM` | `8` | Dispatch radius during surge |
 | `BATCH_DROP_KM` | `2` | Max distance between drop-offs for two orders to share a route |
-| `ANTHROPIC_API_KEY`, `SUPPORT_MODEL` | none, `claude-opus-5-5` | without a key, support answers with rules from the same tool output |
+| `ANTHROPIC_API_KEY`, `SUPPORT_MODEL` | none, `claude-opus-5-5` | Claude for support; used first when set |
+| `GROQ_API_KEY`, `GROQ_MODEL` | none, `llama-3.3-70b-versatile` | Groq for support when there is no Anthropic key. With neither key, support answers with rules from the same tool output |
 
 ## API
 
@@ -125,7 +126,7 @@ The restaurant can only move an order to `ACCEPTED` after `payment.succeeded`; b
 
 ### AI support
 
-`POST /api/support/ask {"question": "why is it late?", "order_id": "..."}` (the order defaults to the customer's latest). Claude gets two tools, `get_order` and `classify_delay`. Both read Postgres and Redis and check that the caller owns the order, so the model can't read someone else's order by guessing an id. The system prompt forbids stating anything a tool didn't return. On top of that, an answer that never successfully called `get_order` is thrown away. The response includes `tool_calls` (inputs and outputs), so every claim can be traced to data. If there is no API key, Claude refuses (server-side fallback is on), or an API error happens, the same tools feed a rules-based answer (`"mode": "rules"`).
+`POST /api/support/ask {"question": "why is it late?", "order_id": "..."}` (the order defaults to the customer's latest). The model is Claude when `ANTHROPIC_API_KEY` is set, otherwise Groq when `GROQ_API_KEY` is set (OpenAI-compatible tool calling, same tools and guard; the response says which in `provider`). The model gets two tools, `get_order` and `classify_delay`. Both read Postgres and Redis and check that the caller owns the order, so the model can't read someone else's order by guessing an id. The system prompt forbids stating anything a tool didn't return. On top of that, an answer that never successfully called `get_order` is thrown away. The response includes `tool_calls` (inputs and outputs), so every claim can be traced to data. If there is no API key, Claude refuses (server-side fallback is on), the model skips the tools, or an API error happens, the same tools feed a rules-based answer (`"mode": "rules"`).
 
 Delay classification is deterministic and comes from the order timeline. Reason codes: `AWAITING_PAYMENT`, `RESTAURANT_NOT_CONFIRMED`, `KITCHEN_DELAY`, `NO_RIDER_AVAILABLE`, `RIDERS_DECLINING`, `SLOW_PICKUP`, `RIDER_OFFLINE`, `SLOW_DELIVERY`, against a 45-minute promise. Ops get every active order grouped by reason at `GET /api/admin/delays`.
 

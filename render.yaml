@@ -1,4 +1,4 @@
-# Render Blueprint: New > Blueprint > pick this repo. Set ANTHROPIC_API_KEY when prompted.
+# Render Blueprint: New > Blueprint > pick this repo. Set GROQ_API_KEY (or ANTHROPIC_API_KEY) when prompted.
 services:
   - type: web
     name: tomato-live
@@ -20,6 +20,8 @@ services:
         value: admin@tomato.local
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
   - type: keyvalue

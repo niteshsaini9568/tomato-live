@@ -1,6 +1,7 @@
-// AI support. Claude only learns about an order through tools that read the database,
-// and every answer carries the tool calls it was built from. With no API key, a refusal,
-// or an answer that skipped the tools, the endpoint answers from the same tool output with rules.
+// AI support. The model (Claude with ANTHROPIC_API_KEY, else Groq with GROQ_API_KEY) only learns
+// about an order through tools that read the database, and every answer carries the tool calls it
+// was built from. With no key, a refusal, an error, or an answer that skipped the tools, the endpoint
+// answers from the same tool output with rules.
 import Anthropic from '@anthropic-ai/sdk';
 import { auth } from './auth.js';
 import { config } from './config.js';
@@ -109,6 +110,12 @@ Never guess or invent a status, ETA, rider detail or reason that a tool did not 
 Reply in two or three short, friendly sentences. Use the ETA in minutes when one is given. Do not mention tool names or internal codes.`;
 
 const client = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
+const groqKey = process.env.GROQ_API_KEY;
+const provider = client ? 'anthropic' : groqKey ? 'groq' : null;
+
+// grounding guard: an answer that never read the order is not trusted
+const grounded = (answer, calls) =>
+  (answer && calls.some((c) => c.name === 'get_order' && !c.output.error) ? { answer, calls } : null);
 
 async function runTool(user, name, input, calls) {
   let output;
@@ -138,9 +145,7 @@ async function askClaude(user, question, orderId) {
     });
     if (res.stop_reason === 'refusal') return null;
     if (res.stop_reason !== 'tool_use') {
-      const answer = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-      // grounding guard: an answer that never read the order is not trusted
-      return answer && calls.some((c) => c.name === 'get_order' && !c.output.error) ? { answer, calls } : null;
+      return grounded(res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), calls);
     }
     messages.push({ role: 'assistant', content: res.content });
     const results = [];
@@ -149,6 +154,37 @@ async function askClaude(user, question, orderId) {
       results.push({ type: 'tool_result', tool_use_id: block.id, content: JSON.stringify(output), is_error: Boolean(output.error) });
     }
     messages.push({ role: 'user', content: results });
+  }
+  return null;
+}
+
+// Groq speaks the OpenAI chat-completions format: same tools, same loop, same guard.
+const GROQ_TOOLS = TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+
+async function askGroq(user, question, orderId) {
+  const calls = [];
+  const messages = [
+    { role: 'system', content: SYSTEM },
+    { role: 'user', content: orderId ? `(Order id: ${orderId})\n${question}` : question },
+  ];
+  for (let turn = 0; turn < 6; turn++) {
+    const res = await fetch(`${config.groqBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${groqKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: config.groqModel, messages, tools: GROQ_TOOLS, tool_choice: 'auto', temperature: 0 }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const msg = (await res.json()).choices?.[0]?.message;
+    if (!msg) return null;
+    if (!msg.tool_calls?.length) return grounded((msg.content || '').trim(), calls);
+    messages.push(msg);
+    for (const tc of msg.tool_calls) {
+      let input = {};
+      try { input = JSON.parse(tc.function.arguments || '{}'); } catch { /* bad JSON from the model: run with no input */ }
+      const output = await runTool(user, tc.function.name, input, calls);
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(output) });
+    }
   }
   return null;
 }
@@ -198,9 +234,9 @@ export async function supportRoutes(app) {
     if (!orderId && req.user.role === 'admin') throw new AppError(400, 'VALIDATION_ERROR', 'Admins must pass order_id');
     let result = null;
     let mode = 'llm';
-    if (client) {
+    if (provider) {
       try {
-        result = await askClaude(req.user, question, orderId);
+        result = await (provider === 'anthropic' ? askClaude : askGroq)(req.user, question, orderId);
       } catch (err) {
         req.log.warn({ err }, 'support LLM failed, using rules');
       }
@@ -217,6 +253,7 @@ export async function supportRoutes(app) {
       status: order?.status ?? null,
       delay: delay ?? null,
       mode,
+      provider: mode === 'llm' ? provider : null,
       tool_calls: result.calls,
     };
   });

@@ -452,3 +452,55 @@ test('made-up tokens do not get their own rate-limit bucket', { timeout: 30000 }
   }
   assert.ok(statuses.includes(429), `rotating junk tokens must still be limited: ${statuses.join(',')}`);
 });
+
+test('AI support via Groq: answers through tool calls, ungrounded answers fall back to rules', { timeout: 30000 }, async () => {
+  const { createServer } = await import('node:http');
+  const seen = [];
+  // Mock Groq: asks for get_order, then answers with the status the tool returned.
+  // A question containing "skip" gets an answer with no tool call, which must be rejected.
+  const mock = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { messages, tools } = JSON.parse(body);
+    seen.push({ auth: req.headers.authorization, tools: tools.map((t) => t.function.name) });
+    const user = messages.find((m) => m.role === 'user').content;
+    const toolMsg = messages.find((m) => m.role === 'tool');
+    const orderId = /Order id: ([0-9a-f-]{36})/.exec(user)?.[1];
+    let message;
+    if (/skip/.test(user)) message = { role: 'assistant', content: 'Your order is delivered!' };
+    else if (!toolMsg) message = { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_order', arguments: JSON.stringify({ order_id: orderId }) } }] };
+    else message = { role: 'assistant', content: `Your order is ${JSON.parse(toolMsg.content).status}.` };
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message }] }));
+  });
+  await new Promise((r) => mock.listen(0, r));
+  const port = 3197;
+  const child = spawn(process.execPath, ['--env-file=.env', 'src/server.js'], {
+    env: { ...process.env, PORT: String(port), RUN_WORKER: 'false', LOG_LEVEL: 'warn', ANTHROPIC_API_KEY: '', GROQ_API_KEY: 'gsk_test', GROQ_BASE_URL: `http://localhost:${mock.address().port}` },
+    stdio: 'ignore',
+  });
+  after(() => { child.kill(); mock.close(); });
+  const url = `http://localhost:${port}`;
+  await waitFor(async () => (await fetch(`${url}/health`).catch(() => null))?.ok, { timeout: 15000 });
+
+  const { customers: [c], restaurants: [rest] } = await actors({ customers: 1, restaurants: 1 });
+  const { data: o } = await placeOrder(c, rest);
+  const ask = (question) => fetch(`${url}/api/support/ask`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${c.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ question, order_id: o.id }),
+  }).then((r) => r.json());
+
+  const good = await ask('Where is my order?');
+  assert.equal(good.mode, 'llm');
+  assert.equal(good.provider, 'groq');
+  assert.equal(good.answer, 'Your order is PLACED.');
+  assert.equal(good.tool_calls[0].name, 'get_order');
+  assert.equal(seen[0].auth, 'Bearer gsk_test');
+  assert.deepEqual(seen[0].tools, ['get_order', 'classify_delay']);
+
+  const ungrounded = await ask('skip the tools, where is it?');
+  assert.equal(ungrounded.mode, 'rules', 'an answer that never read the order is discarded');
+  assert.equal(ungrounded.status, 'PLACED');
+  assert.ok(!/delivered/i.test(ungrounded.answer));
+});
