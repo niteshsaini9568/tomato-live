@@ -5,6 +5,43 @@ Node 22 · Fastify · Postgres · Redis (GEO, pub/sub, BullMQ) · Claude or Groq
 **Live:** https://tomato-live-uicn.onrender.com · API docs: https://tomato-live-uicn.onrender.com/docs · eval hooks on, webhook secret `whsec_aiopen_r2_test`.
 On the live deployment, the API tests and the simulator (100 riders, 300 orders in 2 minutes) pass: 300/300 assigned and delivered, 0 double assignments, 0 riders over capacity.
 
+Architecture diagram, data model and trade-offs: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+## Test logins (live)
+
+`POST /api/auth/login {"email", "password"}` returns a JWT. Use it as `Authorization: Bearer <token>`, or click **Authorize** in `/docs`.
+
+| Role | Email | Password |
+|---|---|---|
+| admin | `admin@tomato.local` | `qlkaD4dVqVT0GlsL` |
+| customer | `customer@tomato.dev` | `demo12345` |
+| restaurant | `restaurant@tomato.dev` | `demo12345` |
+| rider | `rider@tomato.dev` | `demo12345` |
+
+For fresh actors with tokens, call the eval hook: `POST /api/eval/actors {"riders": 2, "restaurants": 1, "customers": 1, "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2}`.
+
+## Feature status
+
+| Requirement | Status | Where |
+|---|---|---|
+| M1 Auth, roles, validation, one error format | ✅ Done | `auth.js`, `errors.js`; JSON-schema validation on every route |
+| M2 State machine + idempotent create | ✅ Done | `orders.js` (`TRANSITIONS`), unique `(customer_id, idempotency_key)` |
+| M3 Rider locations, 60s offline | ✅ Done | `location.js`: Redis GEO + last-seen ZSET + Lua sweep |
+| M4 Dispatch, 30s offers, concurrency safe | ✅ Done | `dispatch.js`: BullMQ worker, row locks, partial unique indexes, capacity CHECK |
+| M5 Live tracking with ETA | ✅ Done | `tracking.js`: SSE over Redis pub/sub, ETA on every ping |
+| M6 Signed, idempotent payment webhook; accept only after payment | ✅ Done | `payments.js` |
+| M7 AI support with tool calls + delay classification | ✅ Done | `support.js`: Groq (live) or Claude, grounding guard, rules fallback; `GET /api/admin/delays` |
+| G1 Dispatch race tests | ✅ Done | `test/api.test.js`, `test/edge.test.js`, `scripts/chaos.js` |
+| G2 Simulator, 200 orders / 100 moving riders | ✅ Done | `scripts/simulate.js` |
+| Bonus: batching 2 orders on one route | ✅ Done, live | same restaurant + drop-offs within 2 km |
+| Bonus: surge-aware assignment | ✅ Done, live | radius 5 → 8 km when demand per free rider ≥ 1.5; `GET /api/surge` |
+| Bonus: rate limiting | ✅ Done, live | 1200/min per verified user, Redis-backed |
+| Frontend | ➖ Not built | optional in the brief; `/docs` is the UI |
+
+## How it runs
+
+At runtime, the only AI is in `POST /api/support/ask`. Every answer includes the tool calls it was built from, and an answer that never read the order is replaced by the rules-based one.
+
 One deployable with clear modules. Every instance runs the HTTP API, the dispatch worker and the sweepers. Run more copies to scale; set `RUN_WORKER=false` on some of them if you want API-only copies.
 
 ```
@@ -27,6 +64,7 @@ test/api.test.js      integration tests, including dispatch races
 ## Run locally
 
 ```bash
+cp .env.example .env          # local settings: ports, dev secrets, EVAL_ENABLED=true
 docker compose up -d          # Postgres on :5433, Redis on :6380
 npm install
 npm run dev                   # API on :3100 (see .env), docs at http://localhost:3100/docs
