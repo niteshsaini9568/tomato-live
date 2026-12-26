@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { after, describe, test } from 'node:test';
 import jwt from 'jsonwebtoken';
-import { actors, adminToken, api, BASE, pay, placeOrder, setStatus, sign, sleep, waitFor } from '../scripts/client.js';
+import { actors, adminToken, api, BASE, pay, placeOrder, readyOrder, setStatus, sign, sleep, waitFor } from '../scripts/client.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -367,6 +367,65 @@ describe('infrastructure', () => {
     assert.ok(statuses.includes(429), statuses.join(','));
     assert.equal(limited.error.code, 'RATE_LIMITED');
   });
+});
+
+test('payment amount: rupees or paise accepted, underpayment rejected', async () => {
+  const { customers: [c], restaurants: [rest] } = await actors({ customers: 1, restaurants: 1 });
+  const { data: a } = await placeOrder(c, rest);
+  const { data: b } = await placeOrder(c, rest);
+  const { data: d } = await placeOrder(c, rest);
+  assert.equal((await pay(a.id, a.total)).status, 200);
+  assert.equal((await pay(b.id, a.total * 100)).status, 200);
+  const under = await pay(d.id, d.total - 1);
+  assert.equal(under.status, 422);
+  assert.equal(under.data.error.code, 'AMOUNT_MISMATCH');
+});
+
+const offersOf = async (r) => (await api('GET', `/api/riders/${r.id}/offers`, { token: r.token })).data.offers;
+const ping = (r, lat, lng) => api('POST', `/api/riders/${r.id}/location`, { token: r.token, body: { lat, lng } });
+
+test('surge: a far rider is only reached once demand outruns free riders', { timeout: 60000 }, async () => {
+  const { customers: [c], restaurants: [rest], riders: [far] } = await actors({ customers: 1, restaurants: 1, riders: 1 });
+  const { lat, lng } = rest.location;
+  await ping(far, lat + 0.063, lng); // ~7 km north: outside the normal 5 km radius, inside the 8 km surge radius
+  await readyOrder(c, rest);
+  await sleep(3000);
+  assert.equal((await offersOf(far)).length, 0, 'one waiting order is not a surge');
+
+  await readyOrder(c, rest);
+  await readyOrder(c, rest);
+  const surge = (await api('GET', `/api/surge?lat=${lat}&lng=${lng}`, { token: far.token })).data;
+  assert.equal(surge.surging, true);
+  assert.equal(surge.radius_km, 8);
+  assert.ok(surge.demand >= 3);
+  await waitFor(async () => (await offersOf(far)).length > 0);
+});
+
+test('batching: a second order on the same route goes to the rider already on it', { timeout: 60000 }, async () => {
+  const { customers: [c], restaurants: [rest], riders: [onRoute, closer] } = await actors({ customers: 1, restaurants: 1, riders: 2 });
+  const { lat, lng } = rest.location;
+  const drop = { lat: lat + 0.02, lng: lng + 0.02 };
+  await ping(onRoute, lat + 0.004, lng);
+  await ping(closer, lat + 0.2, lng); // out of range while the first order is dispatched
+  const place = async (dropoff) => {
+    const { data: o } = await placeOrder(c, rest, { dropoff });
+    await pay(o.id, o.total);
+    await setStatus(rest.token, o.id, 'ACCEPTED');
+    await setStatus(rest.token, o.id, 'READY');
+    return o;
+  };
+
+  const first = await place(drop);
+  const offer = await waitFor(async () => (await offersOf(onRoute)).find((x) => x.order_id === first.id));
+  assert.equal((await api('POST', `/api/riders/${onRoute.id}/offers/${offer.offer_id}/accept`, { token: onRoute.token })).status, 200);
+
+  await ping(closer, lat + 0.001, lng); // now closer to the restaurant than onRoute
+  const otherWay = await place({ lat: lat - 0.1, lng: lng - 0.1 });
+  await waitFor(async () => (await offersOf(closer)).some((x) => x.order_id === otherWay.id));
+
+  const sameWay = await place({ lat: drop.lat + 0.003, lng: drop.lng });
+  await waitFor(async () => (await offersOf(onRoute)).some((x) => x.order_id === sameWay.id));
+  assert.ok(!(await offersOf(closer)).some((x) => x.order_id === sameWay.id));
 });
 
 test('server invariants hold after all of the above', async () => {

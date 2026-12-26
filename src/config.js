@@ -15,6 +15,11 @@ export const config = {
   offerTtlSec: Number(env.OFFER_TTL_SECONDS || 30),
   dispatchRadiusKm: Number(env.DISPATCH_RADIUS_KM || 5),
   riderOfflineSec: 60,
+  // Surge: demand/free-rider ratio at which dispatch widens its search radius.
+  surgeRatio: Number(env.SURGE_RATIO || 1.5),
+  surgeRadiusKm: Number(env.SURGE_RADIUS_KM || 8),
+  // Batching: two orders share a route when they leave one restaurant and drop within this distance.
+  batchDropKm: Number(env.BATCH_DROP_KM || 2),
   // ETA model: straight-line distance * road factor at an average city speed.
   roadFactor: 1.3,
   riderSpeedKmh: Number(env.RIDER_SPEED_KMH || 20),

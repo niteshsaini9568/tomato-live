@@ -19,18 +19,46 @@ const queue = new Queue('dispatch', { connection });
 export const enqueueDispatch = (orderId) =>
   queue.add('dispatch', { orderId }, { jobId: `d-${orderId}`, removeOnComplete: true, removeOnFail: 100 });
 
+// Distance in km from ($1, $2) to a lat/lng column pair; equirectangular is exact enough at city scale.
+const km = (lat, lng) => `111.32 * sqrt(power(${lat} - $1, 2) + power((${lng} - $2) * cos(radians($1)), 2))`;
+
+// Surge = unassigned READY orders near a point outnumber riders there who have room.
+// ponytail: demand is a scan of the orders_unassigned partial index; geo-index it if one city's backlog gets large.
+export async function surgeAt(lat, lng) {
+  const radius = config.dispatchRadiusKm;
+  const riders = await nearbyRiders(lat, lng, radius, 500);
+  const [{ rows: [d] }, { rows: [s] }] = await Promise.all([
+    pool.query(`SELECT count(*)::int AS n FROM orders WHERE status = 'READY' AND rider_id IS NULL AND ${km('pickup_lat', 'pickup_lng')} <= $3`, [lat, lng, radius]),
+    pool.query(
+      `SELECT count(*)::int AS n FROM users u WHERE id = ANY($1::uuid[])
+       AND active_count + (SELECT count(*) FROM offers WHERE rider_id = u.id AND status = 'PENDING') < capacity`,
+      [riders.map((r) => r.id)],
+    ),
+  ]);
+  const ratio = Math.round((d.n / Math.max(1, s.n)) * 100) / 100;
+  const surging = d.n >= 2 && ratio >= config.surgeRatio;
+  return { demand: d.n, free_riders: s.n, ratio, surging, radius_km: surging ? config.surgeRadiusKm : radius };
+}
+
 // Offer a READY order to the nearest rider who has room. Returns the offer, or null.
 export async function dispatchOrder(orderId) {
-  const { rows: [o] } = await pool.query('SELECT status, rider_id, restaurant_id, pickup_lat, pickup_lng FROM orders WHERE id = $1', [orderId]);
+  const { rows: [o] } = await pool.query(
+    'SELECT status, rider_id, restaurant_id, pickup_lat, pickup_lng, drop_lat, drop_lng FROM orders WHERE id = $1',
+    [orderId],
+  );
   if (!o || o.status !== 'READY' || o.rider_id) return null;
 
-  const candidates = await nearbyRiders(o.pickup_lat, o.pickup_lng, config.dispatchRadiusKm);
-  if (!candidates.length) return null; // the sweeper retries every few seconds
+  // Surge-aware: when local demand outruns free riders, search a wider radius to pull in riders from next door.
+  const surge = await surgeAt(o.pickup_lat, o.pickup_lng);
+  const candidates = await nearbyRiders(o.pickup_lat, o.pickup_lng, surge.radius_km, surge.surging ? 50 : 25);
+  if (!candidates.length) return null; // the sweeper retries every second
 
-  // Batching: a rider already heading to this restaurant goes first, if they have room.
+  // Batching: a rider already holding an order from this restaurant going the same way
+  // (drop-offs within batchDropKm) goes first, if they have room: two orders, one route.
   const { rows: batch } = await pool.query(
-    "SELECT DISTINCT rider_id FROM orders WHERE restaurant_id = $1 AND status = 'READY' AND rider_id IS NOT NULL",
-    [o.restaurant_id],
+    `SELECT DISTINCT rider_id FROM orders WHERE restaurant_id = $3 AND status = 'READY' AND rider_id IS NOT NULL
+     AND ${km('drop_lat', 'drop_lng')} <= $4`,
+    [o.drop_lat, o.drop_lng, o.restaurant_id, config.batchDropKm],
   );
   const sameRoute = new Set(batch.map((r) => r.rider_id));
   candidates.sort((a, b) => (sameRoute.has(b.id) - sameRoute.has(a.id)) || a.km - b.km);

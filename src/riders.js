@@ -1,6 +1,6 @@
 import { assertSelf, auth } from './auth.js';
 import { pool } from './db.js';
-import { acceptOffer, rejectOffer } from './dispatch.js';
+import { acceptOffer, rejectOffer, surgeAt } from './dispatch.js';
 import { AppError } from './errors.js';
 import { getRiderLocation, recordPing } from './location.js';
 import { toOrderJson } from './orders.js';
@@ -12,6 +12,20 @@ const params = {
 const riderOnly = { preHandler: auth('rider', 'admin') };
 
 export async function riderRoutes(app) {
+  app.get('/api/surge', {
+    preHandler: auth('rider', 'admin', 'restaurant'),
+    schema: {
+      tags: ['riders'],
+      summary: 'Surge at a point: unassigned READY orders vs riders with room, and the dispatch radius in force',
+      security: [{ bearer: [] }],
+      querystring: {
+        type: 'object',
+        required: ['lat', 'lng'],
+        properties: { lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 } },
+      },
+    },
+  }, (req) => surgeAt(req.query.lat, req.query.lng));
+
   app.post('/api/riders/:id/location', {
     ...riderOnly,
     schema: {

@@ -60,6 +60,9 @@ Set `BASE_URL` (default `http://localhost:3100`) and, for the cross-instance tes
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@tomato.local` / `admin123` | admin is seeded at boot |
 | `OFFER_TTL_SECONDS` | `30` | how long a rider has to accept |
 | `DISPATCH_RADIUS_KM` | `5` | |
+| `SURGE_RATIO` | `1.5` | Demand per free rider that counts as surge |
+| `SURGE_RADIUS_KM` | `8` | Dispatch radius during surge |
+| `BATCH_DROP_KM` | `2` | Max distance between drop-offs for two orders to share a route |
 | `ANTHROPIC_API_KEY`, `SUPPORT_MODEL` | none, `claude-opus-5-5` | without a key, support answers with rules from the same tool output |
 
 ## API
@@ -116,7 +119,7 @@ The stream closes after `DELIVERED` or `CANCELLED`, with a heartbeat comment eve
 - forged or tampered → `401 INVALID_SIGNATURE`
 - timestamp older or newer than 5 minutes (a captured request replayed later) → `401 STALE_SIGNATURE`
 - same event id again, even freshly signed → `409 DUPLICATE_EVENT`. Event ids are a primary key, inserted in the same transaction that marks the order paid, so an event is processed exactly once.
-- `amount` ≠ order total → `422 AMOUNT_MISMATCH`
+- `amount` must equal the order total, in rupees or in paise (total × 100); anything else → `422 AMOUNT_MISMATCH`
 
 The restaurant can only move an order to `ACCEPTED` after `payment.succeeded`; before that it gets `409 PAYMENT_REQUIRED`.
 
@@ -149,7 +152,7 @@ A ping never touches Postgres. It is one Redis `MULTI`: `GEOADD` into the online
 
 ## Bonus features
 
-- **Batching.** A rider already holding a READY order from the same restaurant gets first pick of the next one, within capacity (2), so two orders go on one route.
+- **Batching.** A rider already holding a READY order from the same restaurant, with a drop-off within 2 km (`BATCH_DROP_KM`) of the new one, gets first pick of it, within capacity (2). That puts two orders on one route. Test: `batching` in `test/edge.test.js`.
+- **Surge-aware assignment.** Before every offer, dispatch compares demand (unassigned READY orders within 5 km of the pickup) with supply (online riders there who still have room). When demand is at least 2 and the ratio is at least 1.5 (`SURGE_RATIO`), the search radius widens from 5 to 8 km (`SURGE_RADIUS_KM`) and more candidates are considered, pulling in riders from neighbouring zones. `GET /api/surge?lat=&lng=` shows the live numbers for riders and ops. Test: `surge` in `test/edge.test.js` (a rider 7 km away gets nothing for one waiting order and an offer once three are waiting).
 - **Rate limiting.** 1200 requests/min per verified user. Made-up tokens fall back to the per-IP bucket, so rotating junk tokens doesn't bypass it. Counters live in Redis and are shared by all instances. `/health`, the signed payment webhook and the eval hook are exempt. Over the limit returns `429 RATE_LIMITED`.
 
-Surge-aware assignment is not built.

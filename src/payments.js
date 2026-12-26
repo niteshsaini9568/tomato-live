@@ -49,7 +49,9 @@ export async function paymentRoutes(app) {
     const paidOrder = await tx(async (c) => {
       const { rows: [order] } = await c.query('SELECT id, total, paid, status FROM orders WHERE id = $1 FOR UPDATE', [data.order_id]);
       if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
-      if (type === 'payment.succeeded' && (typeof data.amount !== 'number' || Math.abs(data.amount - order.total) > 0.001)) {
+      // amount may come in rupees (= total) or minor units (paise, = total * 100)
+      const matches = (a) => Math.abs(a - order.total) < 0.005 || Math.abs(a - Math.round(order.total * 100)) < 0.5;
+      if (type === 'payment.succeeded' && (typeof data.amount !== 'number' || !matches(data.amount))) {
         throw new AppError(422, 'AMOUNT_MISMATCH', `Amount ${data.amount} does not match order total ${order.total}`);
       }
       const { rowCount } = await c.query(
