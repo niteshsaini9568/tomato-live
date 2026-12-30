@@ -23,7 +23,7 @@ export const enqueueDispatch = (orderId) =>
 const km = (lat, lng) => `111.32 * sqrt(power(${lat} - $1, 2) + power((${lng} - $2) * cos(radians($1)), 2))`;
 
 // Surge = unassigned READY orders near a point outnumber riders there who have room.
-// ponytail: demand is a scan of the orders_unassigned partial index; geo-index it if one city's backlog gets large.
+// Known limit: demand is a scan of the orders_unassigned partial index; geo-index it if one city's backlog gets large.
 export async function surgeAt(lat, lng) {
   const radius = config.dispatchRadiusKm;
   const riders = await nearbyRiders(lat, lng, radius, 500);
